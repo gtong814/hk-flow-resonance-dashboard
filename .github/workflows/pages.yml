@@ -1,34 +1,40 @@
-name: Deploy GitHub Pages
+name: Update Latest Market Data
 
 on:
-  push:
-    branches: ["main"]
+  schedule:
+    - cron: "40 8 * * 1-5"   # 16:40 HKT (週一至週五)
+    - cron: "20 9 * * 1-5"   # 17:20 HKT (週一至週五)
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: true
+  contents: write
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  update-json:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          path: "."
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          python-version: "3.11"
+
+      - name: Install yfinance
+        run: pip install --no-cache-dir yfinance
+
+      - name: Update data/latest.json
+        run: python scripts/update_latest.py
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/latest.json
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: update data/latest.json"
+            git push
+          fi
