@@ -8,7 +8,6 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "data" / "latest.json"
 CONSTITUENTS_PATH = ROOT / "data" / "hsbio_constituents.json"
 
-# 外部自動合併來源（讀取失敗會自動略過，保留原有數值）
 CCASS_URLS = [
     "https://gtong814.github.io/hk-ccass-alert/data/history_summary.json",
     "https://gtong814.github.io/hk-ccass-alert/history_summary.json",
@@ -53,7 +52,6 @@ DEFAULT_META = [
 
 
 def norm_code(raw_code: str) -> str:
-    """將 01177 / 1177 / 1177.HK 統一轉做 1177.HK"""
     s = str(raw_code).strip().upper().replace(".HK", "")
     digits = "".join(ch for ch in s if ch.isdigit())
     if not digits:
@@ -64,9 +62,7 @@ def norm_code(raw_code: str) -> str:
 def fetch_json_first(urls):
     for url in urls:
         try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "Mozilla/5.0"}
-            )
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 if resp.status == 200:
                     data = json.loads(resp.read().decode("utf-8"))
@@ -77,12 +73,41 @@ def fetch_json_first(urls):
     return None
 
 
-def extract_flows(data):
-    """兼容 dict 或 list 格式，抽取 { '1177.HK': {'flow5': ..., 'flow20': ...} }"""
+def extract_ccass_flows(data):
+    """支援 hk-ccass-alert history_summary.json 的 tickers.{code}.sb_5d / sb_20d（單位：百萬股）"""
+    result = {}
+    if not isinstance(data, dict):
+        return result
+    tickers = data.get("tickers")
+    if not isinstance(tickers, dict):
+        return result
+
+    for raw_code, info in tickers.items():
+        if not isinstance(info, dict):
+            continue
+        code = norm_code(raw_code)
+        entry = {}
+        sb5 = info.get("sb_5d")
+        sb20 = info.get("sb_20d")
+        if sb5 is not None:
+            try:
+                entry["flow5"] = round(float(sb5) / 1_000_000, 2)
+            except (TypeError, ValueError):
+                pass
+        if sb20 is not None:
+            try:
+                entry["flow20"] = round(float(sb20) / 1_000_000, 2)
+            except (TypeError, ValueError):
+                pass
+        if entry:
+            result[code] = entry
+    return result
+
+
+def extract_radar_flows(data):
     result = {}
     if not data:
         return result
-
     items = []
     if isinstance(data, list):
         items = data
@@ -92,7 +117,6 @@ def extract_flows(data):
                 items = data[key]
                 break
         if not items:
-            # 可能是 {"01177": {...}, "06160": {...}} 結構
             for k, v in data.items():
                 if isinstance(v, dict):
                     tmp = dict(v)
@@ -106,26 +130,8 @@ def extract_flows(data):
         if not raw_code:
             continue
         code = norm_code(raw_code)
-
-        f5 = (
-            it.get("flow5")
-            if it.get("flow5") is not None
-            else it.get("southbound_5d_net")
-            if it.get("southbound_5d_net") is not None
-            else it.get("sb_net_5d")
-            if it.get("sb_net_5d") is not None
-            else it.get("flow_5d")
-        )
-        f20 = (
-            it.get("flow20")
-            if it.get("flow20") is not None
-            else it.get("southbound_20d_net")
-            if it.get("southbound_20d_net") is not None
-            else it.get("sb_net_20d")
-            if it.get("sb_net_20d") is not None
-            else it.get("flow_20d")
-        )
-
+        f5 = it.get("flow5") if it.get("flow5") is not None else it.get("flow_5d")
+        f20 = it.get("flow20") if it.get("flow20") is not None else it.get("flow_20d")
         entry = {}
         try:
             if f5 is not None:
@@ -137,10 +143,8 @@ def extract_flows(data):
                 entry["flow20"] = round(float(f20), 2)
         except (TypeError, ValueError):
             pass
-
         if entry:
             result[code] = entry
-
     return result
 
 
@@ -161,11 +165,9 @@ def main():
         for item in raw.get("stocks", []):
             existing[norm_code(item["code"])] = item
 
-    # 1. 先嘗試讀取外部 Flow5/Flow20 來源
-    ccass_flows = extract_flows(fetch_json_first(CCASS_URLS))
-    radar_flows = extract_flows(fetch_json_first(RADAR_FLOW_URLS))
+    ccass_flows = extract_ccass_flows(fetch_json_first(CCASS_URLS))
+    radar_flows = extract_radar_flows(fetch_json_first(RADAR_FLOW_URLS))
 
-    # 2. 讀取 HSBIO 30 隻成分股
     if CONSTITUENTS_PATH.exists():
         c_raw = json.loads(CONSTITUENTS_PATH.read_text(encoding="utf-8"))
         universe = [
@@ -190,7 +192,7 @@ def main():
         prev = existing.get(code, {})
         ext = {}
         ext.update(radar_flows.get(code, {}))
-        ext.update(ccass_flows.get(code, {}))  # hk-ccass-alert 優先度較高
+        ext.update(ccass_flows.get(code, {}))
         if ext:
             merged_count += 1
 
@@ -255,7 +257,7 @@ def main():
 
     payload = {
         "updated_at": now_hkt,
-        "source": "HSBIO 30 成分股 + 資金流自動合併 + yfinance",
+        "source": "HSBIO 30 成分股 + CCASS北水(百萬股) + yfinance",
         "stocks": updated_stocks,
     }
 
