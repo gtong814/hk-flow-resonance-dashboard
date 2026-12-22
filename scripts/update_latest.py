@@ -1,4 +1,5 @@
 import json
+import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import yfinance as yf
@@ -6,6 +7,16 @@ import yfinance as yf
 ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "data" / "latest.json"
 CONSTITUENTS_PATH = ROOT / "data" / "hsbio_constituents.json"
+
+# 外部自動合併來源（讀取失敗會自動略過，保留原有數值）
+CCASS_URLS = [
+    "https://gtong814.github.io/hk-ccass-alert/data/history_summary.json",
+    "https://gtong814.github.io/hk-ccass-alert/history_summary.json",
+]
+RADAR_FLOW_URLS = [
+    "https://gtong814.github.io/hk-breakout-resonance-dashboard/data/radar_flows.json",
+    "https://gtong814.github.io/hk-breakout-resonance-dashboard/radar_flows.json",
+]
 
 DEFAULT_META = [
     {"code": "6160.HK", "name": "百濟神州", "weight": 13.24, "signal": "WATCH"},
@@ -41,6 +52,98 @@ DEFAULT_META = [
 ]
 
 
+def norm_code(raw_code: str) -> str:
+    """將 01177 / 1177 / 1177.HK 統一轉做 1177.HK"""
+    s = str(raw_code).strip().upper().replace(".HK", "")
+    digits = "".join(ch for ch in s if ch.isdigit())
+    if not digits:
+        return s
+    return f"{int(digits):04d}.HK"
+
+
+def fetch_json_first(urls):
+    for url in urls:
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Mozilla/5.0"}
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    print(f"[INFO] Loaded external JSON: {url}")
+                    return data
+        except Exception as exc:
+            print(f"[WARN] Skip {url}: {exc}")
+    return None
+
+
+def extract_flows(data):
+    """兼容 dict 或 list 格式，抽取 { '1177.HK': {'flow5': ..., 'flow20': ...} }"""
+    result = {}
+    if not data:
+        return result
+
+    items = []
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        for key in ("stocks", "items", "data", "summary", "records"):
+            if isinstance(data.get(key), list):
+                items = data[key]
+                break
+        if not items:
+            # 可能是 {"01177": {...}, "06160": {...}} 結構
+            for k, v in data.items():
+                if isinstance(v, dict):
+                    tmp = dict(v)
+                    tmp.setdefault("code", k)
+                    items.append(tmp)
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        raw_code = it.get("yf_ticker") or it.get("code") or it.get("ticker") or it.get("symbol")
+        if not raw_code:
+            continue
+        code = norm_code(raw_code)
+
+        f5 = (
+            it.get("flow5")
+            if it.get("flow5") is not None
+            else it.get("southbound_5d_net")
+            if it.get("southbound_5d_net") is not None
+            else it.get("sb_net_5d")
+            if it.get("sb_net_5d") is not None
+            else it.get("flow_5d")
+        )
+        f20 = (
+            it.get("flow20")
+            if it.get("flow20") is not None
+            else it.get("southbound_20d_net")
+            if it.get("southbound_20d_net") is not None
+            else it.get("sb_net_20d")
+            if it.get("sb_net_20d") is not None
+            else it.get("flow_20d")
+        )
+
+        entry = {}
+        try:
+            if f5 is not None:
+                entry["flow5"] = round(float(f5), 2)
+        except (TypeError, ValueError):
+            pass
+        try:
+            if f20 is not None:
+                entry["flow20"] = round(float(f20), 2)
+        except (TypeError, ValueError):
+            pass
+
+        if entry:
+            result[code] = entry
+
+    return result
+
+
 def pct_change(series, days: int):
     if len(series) <= days:
         return None
@@ -53,21 +156,24 @@ def pct_change(series, days: int):
 
 def main():
     existing = {}
-    existing_source = "HSBIO 30 成分股快照"
     if DATA_PATH.exists():
         raw = json.loads(DATA_PATH.read_text(encoding="utf-8"))
-        existing_source = raw.get("source", existing_source)
         for item in raw.get("stocks", []):
-            existing[item["code"]] = item
+            existing[norm_code(item["code"])] = item
 
+    # 1. 先嘗試讀取外部 Flow5/Flow20 來源
+    ccass_flows = extract_flows(fetch_json_first(CCASS_URLS))
+    radar_flows = extract_flows(fetch_json_first(RADAR_FLOW_URLS))
+
+    # 2. 讀取 HSBIO 30 隻成分股
     if CONSTITUENTS_PATH.exists():
         c_raw = json.loads(CONSTITUENTS_PATH.read_text(encoding="utf-8"))
         universe = [
             {
-                "code": c["yf_ticker"],
+                "code": norm_code(c["yf_ticker"]),
                 "name": c["name"],
                 "weight": c.get("weight_pct", 0.0),
-                "signal": existing.get(c["yf_ticker"], {}).get("signal", "WATCH"),
+                "signal": existing.get(norm_code(c["yf_ticker"]), {}).get("signal", "WATCH"),
             }
             for c in c_raw.get("constituents", [])
         ]
@@ -77,10 +183,17 @@ def main():
     codes = [u["code"] for u in universe]
     tickers = yf.Tickers(" ".join(codes))
     updated_stocks = []
+    merged_count = 0
 
     for meta in universe:
         code = meta["code"]
         prev = existing.get(code, {})
+        ext = {}
+        ext.update(radar_flows.get(code, {}))
+        ext.update(ccass_flows.get(code, {}))  # hk-ccass-alert 優先度較高
+        if ext:
+            merged_count += 1
+
         row = {
             "code": code,
             "name": meta["name"],
@@ -93,8 +206,8 @@ def main():
             "ma20_bias": prev.get("ma20_bias", 0.0),
             "vol_ratio": prev.get("vol_ratio", 0.0),
             "sata": prev.get("sata", 0.0),
-            "flow5": prev.get("flow5"),
-            "flow20": prev.get("flow20"),
+            "flow5": ext.get("flow5", prev.get("flow5")),
+            "flow20": ext.get("flow20", prev.get("flow20")),
             "signal": prev.get("signal", meta.get("signal", "WATCH")),
             "note": prev.get("note", ""),
         }
@@ -142,7 +255,7 @@ def main():
 
     payload = {
         "updated_at": now_hkt,
-        "source": f"{existing_source} + yfinance 自動更新",
+        "source": "HSBIO 30 成分股 + 資金流自動合併 + yfinance",
         "stocks": updated_stocks,
     }
 
@@ -150,7 +263,7 @@ def main():
     DATA_PATH.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"Updated {DATA_PATH} with {len(updated_stocks)} stocks at {now_hkt}")
+    print(f"Updated {DATA_PATH} with {len(updated_stocks)} stocks (merged flows: {merged_count}) at {now_hkt}")
 
 
 if __name__ == "__main__":
