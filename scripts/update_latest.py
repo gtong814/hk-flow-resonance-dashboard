@@ -50,6 +50,9 @@ DEFAULT_META = [
     {"code": "2526.HK", "name": "德適-B", "weight": 0.07, "signal": "WATCH"},
 ]
 
+# 代表外資主要託管席位（滙豐 C00019 + 花旗 C00010）
+FOREIGN_KEYS = ("c00019_flow", "c00010_flow")
+
 
 def norm_code(raw_code: str) -> str:
     s = str(raw_code).strip().upper().replace(".HK", "")
@@ -74,7 +77,7 @@ def fetch_json_first(urls):
 
 
 def extract_ccass_flows(data):
-    """支援 hk-ccass-alert history_summary.json 的 tickers.{code}.sb_5d / sb_20d（單位：百萬股）"""
+    """抽取北水 (sb_5d / sb_20d) 及外資席位 (C00019 滙豐 + C00010 花旗) 淨流（單位：百萬股）"""
     result = {}
     if not isinstance(data, dict):
         return result
@@ -87,6 +90,8 @@ def extract_ccass_flows(data):
             continue
         code = norm_code(raw_code)
         entry = {}
+
+        # 北水 5日 / 20日
         sb5 = info.get("sb_5d")
         sb20 = info.get("sb_20d")
         if sb5 is not None:
@@ -99,6 +104,31 @@ def extract_ccass_flows(data):
                 entry["flow20"] = round(float(sb20) / 1_000_000, 2)
             except (TypeError, ValueError):
                 pass
+
+        # 外資 1日 / 5日（由 series 累計 C00019_flow + C00010_flow）
+        series = info.get("series")
+        if isinstance(series, list) and series:
+            valid_daily = []
+            for day in series:
+                if not isinstance(day, dict):
+                    continue
+                day_sum = 0.0
+                has_any = False
+                for fk in FOREIGN_KEYS:
+                    val = day.get(fk)
+                    if val is not None:
+                        try:
+                            day_sum += float(val)
+                            has_any = True
+                        except (TypeError, ValueError):
+                            pass
+                if has_any:
+                    valid_daily.append(day_sum)
+
+            if valid_daily:
+                entry["foreign_flow1"] = round(valid_daily[-1] / 1_000_000, 2)
+                entry["foreign_flow5"] = round(sum(valid_daily[-5:]) / 1_000_000, 2)
+
         if entry:
             result[code] = entry
     return result
@@ -186,6 +216,7 @@ def main():
     tickers = yf.Tickers(" ".join(codes))
     updated_stocks = []
     merged_count = 0
+    foreign_count = 0
 
     for meta in universe:
         code = meta["code"]
@@ -195,6 +226,8 @@ def main():
         ext.update(ccass_flows.get(code, {}))
         if ext:
             merged_count += 1
+        if "foreign_flow5" in ext:
+            foreign_count += 1
 
         row = {
             "code": code,
@@ -210,6 +243,8 @@ def main():
             "sata": prev.get("sata", 0.0),
             "flow5": ext.get("flow5", prev.get("flow5")),
             "flow20": ext.get("flow20", prev.get("flow20")),
+            "foreign_flow1": ext.get("foreign_flow1", prev.get("foreign_flow1")),
+            "foreign_flow5": ext.get("foreign_flow5", prev.get("foreign_flow5")),
             "signal": prev.get("signal", meta.get("signal", "WATCH")),
             "note": prev.get("note", ""),
         }
@@ -257,7 +292,7 @@ def main():
 
     payload = {
         "updated_at": now_hkt,
-        "source": "HSBIO 30 成分股 + CCASS北水(百萬股) + yfinance",
+        "source": "HSBIO 30 成分股 + CCASS北水/外資(滙豐+花旗, 百萬股) + yfinance",
         "stocks": updated_stocks,
     }
 
@@ -265,7 +300,7 @@ def main():
     DATA_PATH.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"Updated {DATA_PATH} with {len(updated_stocks)} stocks (merged flows: {merged_count}) at {now_hkt}")
+    print(f"Updated {DATA_PATH} with {len(updated_stocks)} stocks (merged flows: {merged_count}, foreign: {foreign_count}) at {now_hkt}")
 
 
 if __name__ == "__main__":
