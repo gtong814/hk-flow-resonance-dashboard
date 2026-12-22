@@ -5,14 +5,39 @@ import yfinance as yf
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "data" / "latest.json"
+CONSTITUENTS_PATH = ROOT / "data" / "hsbio_constituents.json"
 
 DEFAULT_META = [
-    {"code": "1177.HK", "name": "中國生物製藥", "bo20": True, "weight": 6.13, "signal": "WATCH"},
-    {"code": "1548.HK", "name": "金斯瑞生物科技", "bo20": True, "weight": 4.66, "signal": "STRONG_BREAKOUT"},
-    {"code": "6160.HK", "name": "百濟神州", "bo20": False, "weight": 13.24, "signal": "WATCH"},
-    {"code": "2269.HK", "name": "藥明生物", "bo20": True, "weight": 9.87, "signal": "STRONG_BREAKOUT"},
-    {"code": "2228.HK", "name": "晶泰控股", "bo20": True, "weight": 1.82, "signal": "STRONG_BREAKOUT"},
-    {"code": "1066.HK", "name": "威高股份", "bo20": True, "weight": 0.76, "signal": "STRONG_BREAKOUT"},
+    {"code": "6160.HK", "name": "百濟神州", "weight": 13.24, "signal": "WATCH"},
+    {"code": "2359.HK", "name": "藥明康德", "weight": 10.85, "signal": "WATCH"},
+    {"code": "2269.HK", "name": "藥明生物", "weight": 9.87, "signal": "STRONG_BREAKOUT"},
+    {"code": "1801.HK", "name": "信達生物", "weight": 9.68, "signal": "WATCH"},
+    {"code": "1093.HK", "name": "石藥集團", "weight": 6.99, "signal": "WATCH"},
+    {"code": "1177.HK", "name": "中國生物製藥", "weight": 6.13, "signal": "WATCH"},
+    {"code": "3692.HK", "name": "翰森製藥", "weight": 5.32, "signal": "WATCH"},
+    {"code": "1548.HK", "name": "金斯瑞生物科技", "weight": 4.66, "signal": "STRONG_BREAKOUT"},
+    {"code": "9926.HK", "name": "康方生物", "weight": 4.45, "signal": "WATCH"},
+    {"code": "6990.HK", "name": "科倫博泰生物", "weight": 3.38, "signal": "WATCH"},
+    {"code": "1530.HK", "name": "三生製藥", "weight": 2.87, "signal": "WATCH"},
+    {"code": "2268.HK", "name": "藥明合聯", "weight": 2.74, "signal": "WATCH"},
+    {"code": "9688.HK", "name": "再鼎醫藥", "weight": 2.20, "signal": "WATCH"},
+    {"code": "6618.HK", "name": "京東健康", "weight": 2.06, "signal": "WATCH"},
+    {"code": "2228.HK", "name": "晶泰控股", "weight": 1.82, "signal": "STRONG_BREAKOUT"},
+    {"code": "3696.HK", "name": "英矽智能", "weight": 1.60, "signal": "WATCH"},
+    {"code": "9969.HK", "name": "諾誠健華", "weight": 1.37, "signal": "WATCH"},
+    {"code": "0867.HK", "name": "康哲藥業", "weight": 1.22, "signal": "WATCH"},
+    {"code": "1099.HK", "name": "國藥控股", "weight": 1.15, "signal": "WATCH"},
+    {"code": "2252.HK", "name": "微創機器人-B", "weight": 0.99, "signal": "WATCH"},
+    {"code": "2096.HK", "name": "先聲藥業", "weight": 0.94, "signal": "WATCH"},
+    {"code": "6855.HK", "name": "亞盛醫藥", "weight": 0.94, "signal": "WATCH"},
+    {"code": "0241.HK", "name": "阿里健康", "weight": 0.89, "signal": "WATCH"},
+    {"code": "3320.HK", "name": "華潤醫藥", "weight": 0.85, "signal": "WATCH"},
+    {"code": "3933.HK", "name": "聯邦制藥", "weight": 0.83, "signal": "WATCH"},
+    {"code": "0853.HK", "name": "微創醫療", "weight": 0.77, "signal": "WATCH"},
+    {"code": "1066.HK", "name": "威高股份", "weight": 0.76, "signal": "STRONG_BREAKOUT"},
+    {"code": "9606.HK", "name": "映恩生物-B", "weight": 0.70, "signal": "WATCH"},
+    {"code": "0512.HK", "name": "遠大醫藥", "weight": 0.66, "signal": "WATCH"},
+    {"code": "2526.HK", "name": "德適-B", "weight": 0.07, "signal": "WATCH"},
 ]
 
 
@@ -28,29 +53,39 @@ def pct_change(series, days: int):
 
 def main():
     existing = {}
-    existing_source = "HSBIO + 資金流監控快照"
+    existing_source = "HSBIO 30 成分股快照"
     if DATA_PATH.exists():
         raw = json.loads(DATA_PATH.read_text(encoding="utf-8"))
         existing_source = raw.get("source", existing_source)
         for item in raw.get("stocks", []):
             existing[item["code"]] = item
 
-    codes = [m["code"] for m in DEFAULT_META]
-    for code in existing:
-        if code not in codes:
-            codes.append(code)
+    if CONSTITUENTS_PATH.exists():
+        c_raw = json.loads(CONSTITUENTS_PATH.read_text(encoding="utf-8"))
+        universe = [
+            {
+                "code": c["yf_ticker"],
+                "name": c["name"],
+                "weight": c.get("weight_pct", 0.0),
+                "signal": existing.get(c["yf_ticker"], {}).get("signal", "WATCH"),
+            }
+            for c in c_raw.get("constituents", [])
+        ]
+    else:
+        universe = DEFAULT_META
 
+    codes = [u["code"] for u in universe]
     tickers = yf.Tickers(" ".join(codes))
     updated_stocks = []
 
-    for meta in DEFAULT_META:
+    for meta in universe:
         code = meta["code"]
         prev = existing.get(code, {})
         row = {
             "code": code,
-            "name": prev.get("name", meta["name"]),
-            "bo20": prev.get("bo20", meta["bo20"]),
-            "weight": prev.get("weight", meta["weight"]),
+            "name": meta["name"],
+            "bo20": prev.get("bo20", False),
+            "weight": meta["weight"],
             "price": prev.get("price", 0.0),
             "chg1d": prev.get("chg1d", 0.0),
             "chg5d": prev.get("chg5d", 0.0),
@@ -60,7 +95,7 @@ def main():
             "sata": prev.get("sata", 0.0),
             "flow5": prev.get("flow5"),
             "flow20": prev.get("flow20"),
-            "signal": prev.get("signal", meta["signal"]),
+            "signal": prev.get("signal", meta.get("signal", "WATCH")),
             "note": prev.get("note", ""),
         }
 
@@ -69,16 +104,34 @@ def main():
             if hist is not None and len(hist) >= 22:
                 close = hist["Close"].dropna()
                 vol = hist["Volume"].dropna()
+
                 last_close = round(float(close.iloc[-1]), 2)
                 ma20 = float(close.tail(20).mean())
-                avg_vol20 = float(vol.tail(21).iloc[:-1].mean()) if len(vol) >= 21 else float(vol.mean())
+                avg_vol20 = (
+                    float(vol.tail(21).iloc[:-1].mean())
+                    if len(vol) >= 21
+                    else float(vol.mean())
+                )
 
                 row["price"] = last_close
-                row["chg1d"] = pct_change(close, 1) ?? row["chg1d"]
-                row["chg5d"] = pct_change(close, 5) ?? row["chg5d"]
-                row["chg20d"] = pct_change(close, 20) ?? row["chg20d"]
-                row["ma20_bias"] = round((float(close.iloc[-1]) / ma20 - 1) * 100, 2) if ma20 else row["ma20_bias"]
-                row["vol_ratio"] = round(float(vol.iloc[-1]) / avg_vol20, 2) if avg_vol20 else row["vol_ratio"]
+
+                c1 = pct_change(close, 1)
+                c5 = pct_change(close, 5)
+                c20 = pct_change(close, 20)
+                if c1 is not None:
+                    row["chg1d"] = c1
+                if c5 is not None:
+                    row["chg5d"] = c5
+                if c20 is not None:
+                    row["chg20d"] = c20
+
+                if ma20 > 0:
+                    row["ma20_bias"] = round((float(close.iloc[-1]) / ma20 - 1) * 100, 2)
+                if avg_vol20 > 0:
+                    row["vol_ratio"] = round(float(vol.iloc[-1]) / avg_vol20, 2)
+
+                prev_20_high = float(close.tail(21).iloc[:-1].max())
+                row["bo20"] = float(close.iloc[-1]) >= prev_20_high
         except Exception as exc:
             print(f"[WARN] {code} fetch failed: {exc}")
 
@@ -94,7 +147,9 @@ def main():
     }
 
     DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DATA_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    DATA_PATH.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     print(f"Updated {DATA_PATH} with {len(updated_stocks)} stocks at {now_hkt}")
 
 
