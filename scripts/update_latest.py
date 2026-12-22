@@ -50,8 +50,8 @@ DEFAULT_META = [
     {"code": "2526.HK", "name": "德適-B", "weight": 0.07, "signal": "WATCH"},
 ]
 
-# 代表外資主要託管席位（滙豐 C00019 + 花旗 C00010）
-FOREIGN_KEYS = ("c00019_flow", "c00010_flow")
+FOREIGN_FLOW_KEYS = ("c00019_flow", "c00010_flow")
+FOREIGN_SHARE_KEYS = ("c00019_shares", "c00010_shares")
 
 
 def norm_code(raw_code: str) -> str:
@@ -77,7 +77,7 @@ def fetch_json_first(urls):
 
 
 def extract_ccass_flows(data):
-    """抽取北水 (sb_5d / sb_20d) 及外資席位 (C00019 滙豐 + C00010 花旗) 淨流（單位：百萬股）"""
+    """抽取北水 (sb_5d / sb_20d) 及外資 (C00019 + C00010) 淨流；缺 flow 時用 shares 差值後備"""
     result = {}
     if not isinstance(data, dict):
         return result
@@ -91,7 +91,6 @@ def extract_ccass_flows(data):
         code = norm_code(raw_code)
         entry = {}
 
-        # 北水 5日 / 20日
         sb5 = info.get("sb_5d")
         sb20 = info.get("sb_20d")
         if sb5 is not None:
@@ -105,16 +104,16 @@ def extract_ccass_flows(data):
             except (TypeError, ValueError):
                 pass
 
-        # 外資 1日 / 5日（由 series 累計 C00019_flow + C00010_flow）
         series = info.get("series")
         if isinstance(series, list) and series:
+            # 1. 先試用每日 *_flow
             valid_daily = []
             for day in series:
                 if not isinstance(day, dict):
                     continue
                 day_sum = 0.0
                 has_any = False
-                for fk in FOREIGN_KEYS:
+                for fk in FOREIGN_FLOW_KEYS:
                     val = day.get(fk)
                     if val is not None:
                         try:
@@ -128,6 +127,31 @@ def extract_ccass_flows(data):
             if valid_daily:
                 entry["foreign_flow1"] = round(valid_daily[-1] / 1_000_000, 2)
                 entry["foreign_flow5"] = round(sum(valid_daily[-5:]) / 1_000_000, 2)
+                entry["foreign_src"] = "flow"
+            else:
+                # 2. 後備：用連續有效日嘅 *_shares 差值推算
+                share_pts = []
+                for day in series:
+                    if not isinstance(day, dict):
+                        continue
+                    s_sum = 0.0
+                    has_share = False
+                    for sk in FOREIGN_SHARE_KEYS:
+                        val = day.get(sk)
+                        if val is not None:
+                            try:
+                                s_sum += float(val)
+                                has_share = True
+                            except (TypeError, ValueError):
+                                pass
+                    if has_share:
+                        share_pts.append(s_sum)
+
+                if len(share_pts) >= 2:
+                    entry["foreign_flow1"] = round((share_pts[-1] - share_pts[-2]) / 1_000_000, 2)
+                    base_idx = -6 if len(share_pts) >= 6 else 0
+                    entry["foreign_flow5"] = round((share_pts[-1] - share_pts[base_idx]) / 1_000_000, 2)
+                    entry["foreign_src"] = "shares_diff"
 
         if entry:
             result[code] = entry
@@ -245,6 +269,7 @@ def main():
             "flow20": ext.get("flow20", prev.get("flow20")),
             "foreign_flow1": ext.get("foreign_flow1", prev.get("foreign_flow1")),
             "foreign_flow5": ext.get("foreign_flow5", prev.get("foreign_flow5")),
+            "foreign_src": ext.get("foreign_src", prev.get("foreign_src", "")),
             "signal": prev.get("signal", meta.get("signal", "WATCH")),
             "note": prev.get("note", ""),
         }
@@ -292,7 +317,7 @@ def main():
 
     payload = {
         "updated_at": now_hkt,
-        "source": "HSBIO 30 成分股 + CCASS北水/外資(滙豐+花旗, 百萬股) + yfinance",
+        "source": "HSBIO 30 成分股 + CCASS北水/外資(flow優先, shares差值後備) + yfinance",
         "stocks": updated_stocks,
     }
 
