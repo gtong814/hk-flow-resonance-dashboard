@@ -1,0 +1,38 @@
+name: Update Latest Market Data
+
+on:
+  schedule:
+    - cron: "40 8 * * 1-5"   # 16:40 HKT
+    - cron: "20 9 * * 1-5"   # 17:20 HKT
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-json:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install yfinance
+        run: pip install yfinance
+
+      - name: Update data/latest.json
+        run: python scripts/update_latest.py
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/latest.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update data/latest.json"
+            git push
+          fi
