@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>港股 5日 / 20日資金流 × 共振監控儀表板</title>
+  <title>港股 5日 / 20日資金流 × 外資共振監控儀表板</title>
   <style>
     :root {
       --bg: #0b1220;
@@ -25,7 +25,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
     }
     .wrap {
-      max-width: 1440px;
+      max-width: 1480px;
       margin: 0 auto;
       padding: 20px;
     }
@@ -33,9 +33,12 @@
     .meta { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
     .kpis {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 12px;
       margin-bottom: 16px;
+    }
+    @media (max-width: 900px) {
+      .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     .kpi {
       background: var(--panel);
@@ -44,7 +47,7 @@
       padding: 14px 16px;
     }
     .kpi .label { color: var(--muted); font-size: 13px; }
-    .kpi .val { font-size: 28px; font-weight: 700; margin-top: 6px; }
+    .kpi .val { font-size: 26px; font-weight: 700; margin-top: 6px; }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -73,7 +76,7 @@
       gap: 16px;
       align-items: start;
     }
-    @media (max-width: 1080px) {
+    @media (max-width: 1120px) {
       .grid { grid-template-columns: 1fr; }
     }
     .table-card, .diag-card {
@@ -89,7 +92,7 @@
       font-size: 14px;
     }
     th, td {
-      padding: 10px 12px;
+      padding: 10px 11px;
       border-bottom: 1px solid var(--line);
       text-align: right;
       white-space: nowrap;
@@ -127,7 +130,7 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>港股 5日 / 20日資金流 × 共振監控儀表板</h1>
+    <h1>港股 5日 / 20日資金流 × 外資共振監控儀表板</h1>
     <div class="meta" id="metaLine">載入中...</div>
 
     <div class="kpis">
@@ -136,12 +139,16 @@
         <div class="val" id="kpiCount">0 / 0</div>
       </div>
       <div class="kpi">
-        <div class="label">雙強共振</div>
+        <div class="label">雙強共振 (北水)</div>
         <div class="val" id="kpiDual">0</div>
       </div>
       <div class="kpi">
-        <div class="label">縮量吸納 (Flow5&gt;0 &amp; Flow20&lt;0 &amp; 1日&lt;0)</div>
+        <div class="label">縮量吸納</div>
         <div class="val" id="kpiAbsorb">0</div>
+      </div>
+      <div class="kpi">
+        <div class="label">外資流入 (滙豐+花旗 5日&gt;0)</div>
+        <div class="val" id="kpiForeign">0</div>
       </div>
     </div>
 
@@ -151,6 +158,7 @@
       <button class="filter-btn" data-filter="DUAL">雙強共振</button>
       <button class="filter-btn" data-filter="ABSORB">縮量吸納</button>
       <button class="filter-btn" data-filter="REBOUND">底部回補</button>
+      <button class="filter-btn" data-filter="FOREIGN_IN">外資流入</button>
       <button class="filter-btn" data-filter="BO20">只看 BO20</button>
       <button class="filter-btn" data-filter="HAS_FLOW">只看已補 Flow</button>
       <button class="filter-btn" data-filter="STRONG_BREAKOUT">STRONG_BREAKOUT</button>
@@ -173,6 +181,7 @@
                 <th data-key="sata">SATA</th>
                 <th data-key="flow5">Flow5</th>
                 <th data-key="flow20">Flow20</th>
+                <th data-key="foreign_flow5">外資5日</th>
                 <th data-key="quadrant">四象限</th>
               </tr>
             </thead>
@@ -200,11 +209,11 @@
     }
 
     function hasFlow(s) {
-      return isValidNum(s.flow5) || isValidNum(s.flow20);
+      return isValidNum(s.flow5) || isValidNum(s.flow20) || isValidNum(s.foreign_flow5);
     }
 
     function getQuadrant(s) {
-      if (!hasFlow(s)) return { label: '待補Flow', cls: 'badge-wait' };
+      if (!isValidNum(s.flow5) && !isValidNum(s.flow20)) return { label: '待補Flow', cls: 'badge-wait' };
       const f5 = Number(s.flow5 ?? 0);
       const f20 = Number(s.flow20 ?? 0);
       if (f5 > 0 && f20 > 0) return { label: '雙強共振', cls: 'badge-dual' };
@@ -236,7 +245,8 @@
         <div class="diag-row"><span class="muted">1日 / 5日 / 20日</span><span>${fmtPct(s.chg1d)} / ${fmtPct(s.chg5d)} / ${fmtPct(s.chg20d)}</span></div>
         <div class="diag-row"><span class="muted">MA20 乖離</span>${fmtPct(s.ma20_bias)}</div>
         <div class="diag-row"><span class="muted">量比 / SATA</span><span>${Number(s.vol_ratio ?? 0).toFixed(2)} / ${Number(s.sata ?? 0).toFixed(1)}</span></div>
-        <div class="diag-row"><span class="muted">Flow5 / Flow20</span><span>${fmtFlow(s.flow5)} / ${fmtFlow(s.flow20)}</span></div>
+        <div class="diag-row"><span class="muted">北水 Flow5 / Flow20</span><span>${fmtFlow(s.flow5)} / ${fmtFlow(s.flow20)}</span></div>
+        <div class="diag-row"><span class="muted">外資 1日 / 5日 (百萬股)</span><span>${fmtFlow(s.foreign_flow1)} / ${fmtFlow(s.foreign_flow5)}</span></div>
         <div class="diag-row"><span class="muted">四象限</span><span class="badge ${q.cls}">${q.label}</span></div>
         <div class="diag-row"><span class="muted">信號</span><span>${s.signal || 'WATCH'}</span></div>
       `;
@@ -247,11 +257,13 @@
 
       const dualCount = allStocks.filter(s => getQuadrant(s).label === '雙強共振').length;
       const absorbCount = allStocks.filter(s =>
-        hasFlow(s) && Number(s.flow5 ?? 0) > 0 && Number(s.flow20 ?? 0) < 0 && Number(s.chg1d ?? 0) < 0
+        isValidNum(s.flow5) && Number(s.flow5 ?? 0) > 0 && Number(s.flow20 ?? 0) < 0 && Number(s.chg1d ?? 0) < 0
       ).length;
+      const foreignCount = allStocks.filter(s => isValidNum(s.foreign_flow5) && Number(s.foreign_flow5) > 0).length;
 
       document.getElementById('kpiDual').textContent = dualCount;
       document.getElementById('kpiAbsorb').textContent = absorbCount;
+      document.getElementById('kpiForeign').textContent = foreignCount;
 
       let rows = allStocks.filter(s => {
         const matchText = !qText ||
@@ -261,8 +273,9 @@
 
         const q = getQuadrant(s).label;
         if (activeFilter === 'DUAL') return q === '雙強共振';
-        if (activeFilter === 'ABSORB') return hasFlow(s) && Number(s.flow5 ?? 0) > 0 && Number(s.flow20 ?? 0) < 0 && Number(s.chg1d ?? 0) < 0;
+        if (activeFilter === 'ABSORB') return isValidNum(s.flow5) && Number(s.flow5 ?? 0) > 0 && Number(s.flow20 ?? 0) < 0 && Number(s.chg1d ?? 0) < 0;
         if (activeFilter === 'REBOUND') return q === '底部回補';
+        if (activeFilter === 'FOREIGN_IN') return isValidNum(s.foreign_flow5) && Number(s.foreign_flow5) > 0;
         if (activeFilter === 'BO20') return Boolean(s.bo20);
         if (activeFilter === 'HAS_FLOW') return hasFlow(s);
         if (activeFilter === 'STRONG_BREAKOUT') return s.signal === 'STRONG_BREAKOUT';
@@ -304,6 +317,7 @@
             <td>${Number(s.sata ?? 0).toFixed(1)}</td>
             <td>${fmtFlow(s.flow5)}</td>
             <td>${fmtFlow(s.flow20)}</td>
+            <td>${fmtFlow(s.foreign_flow5)}</td>
             <td><span class="badge ${q.cls}">${q.label}</span></td>
           </tr>
         `;
