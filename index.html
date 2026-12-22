@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>港股 5日/20日資金流 × 共振監控儀表板</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-2: #172033;
+      --border: #243247;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --up: #22c55e;      /* 港股：綠升 */
+      --down: #ef4444;    /* 港股：紅跌 */
+      --warn: #f59e0b;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .subtitle { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+    .badge {
+      display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+      border: 1px solid transparent; white-space: nowrap;
+    }
+    .b-resonance { background: rgba(34,197,94,.16); color: #4ade80; border-color: rgba(34,197,94,.35); }
+    .b-rebound   { background: rgba(56,189,248,.16); color: #38bdf8; border-color: rgba(56,189,248,.35); }
+    .b-distrib   { background: rgba(245,158,11,.16); color: #fbbf24; border-color: rgba(245,158,11,.35); }
+    .b-weak      { background: rgba(239,68,68,.16); color: #f87171; border-color: rgba(239,68,68,.35); }
+    .b-none      { background: rgba(148,163,184,.14); color: #94a3b8; border-color: rgba(148,163,184,.25); }
+    .b-bo20      { background: rgba(245,158,11,.18); color: #fcd34d; border-color: rgba(245,158,11,.4); margin-left: 4px; }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    }
+    .kpi .label { color: var(--muted); font-size: 0.8rem; }
+    .kpi .value { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px;
+    }
+    input, button, select {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px; font-size: 0.85rem;
+    }
+    button { cursor: pointer; }
+    button.active { background: #1e293b; border-color: var(--accent); color: #7dd3fc; }
+
+    .layout {
+      display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr); gap: 16px;
+    }
+    @media (max-width: 1080px) { .layout { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    }
+    .panel-header {
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 0.92rem;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { padding: 10px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+    th { background: var(--card-2); color: var(--muted); cursor: pointer; user-select: none; position: sticky; top: 0; }
+    tr.data-row { cursor: pointer; transition: background 0.12s; }
+    tr.data-row:hover { background: rgba(56,189,248,.07); }
+    tr.data-row.selected { background: rgba(56,189,248,.14); }
+    .up { color: var(--up); font-weight: 600; }
+    .down { color: var(--down); font-weight: 600; }
+    .muted { color: var(--muted); }
+
+    .detail-body { padding: 16px; }
+    .detail-title { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+    .detail-title h2 { margin: 0; font-size: 1.15rem; }
+    .metric-row {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px;
+    }
+    .mini-box {
+      background: var(--card-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; text-align: center;
+    }
+    .mini-box .k { font-size: 0.72rem; color: var(--muted); }
+    .mini-box .v { font-size: 1rem; font-weight: 700; margin-top: 2px; }
+
+    .bar-group { margin: 12px 0; }
+    .bar-label { display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 4px; }
+    .bar-track { height: 10px; background: #0f172a; border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+    .bar-fill { height: 100%; border-radius: 999px; }
+
+    .checklist { margin: 12px 0 0; padding: 0; list-style: none; font-size: 0.84rem; }
+    .checklist li {
+      padding: 8px 10px; margin-bottom: 8px; border-radius: 8px;
+      background: var(--card-2); border-left: 3px solid var(--accent);
+    }
+    .alert-note {
+      font-size: 0.78rem; color: #fcd34d; background: rgba(245,158,11,.1);
+      border: 1px solid rgba(245,158,11,.3); padding: 6px 10px; border-radius: 8px; display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>港股 5日 / 20日資金流 × 共振監控儀表板</h1>
+        <div class="subtitle" id="metaText">更新時間：載入中… ｜ 綠升紅跌 ｜ 預設聚焦：1177.HK</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span id="fallbackBanner" class="alert-note">未能讀取 data/latest.json，已切換內置示範快照</span>
+        <button id="exportBtn">匯出 CSV</button>
+      </div>
+    </header>
+
+    <div class="kpi-grid">
+      <div class="kpi"><div class="label">監控總數</div><div class="value" id="kpiTotal">-</div></div>
+      <div class="kpi"><div class="label">雙強共振 (Flow5&gt;0 &amp; Flow20&gt;0)</div><div class="value up" id="kpiResonance">-</div></div>
+      <div class="kpi"><div class="label">底部回補 (Flow5&gt;0 &amp; Flow20&lt;0)</div><div class="value" style="color:#38bdf8" id="kpiRebound">-</div></div>
+      <div class="kpi"><div class="label">1177.HK 目前狀態</div><div class="value" id="kpi1177" style="font-size:1.15rem">-</div></div>
+    </div>
+
+    <div class="controls">
+      <input type="text" id="searchInput" placeholder="搜尋代號或名稱 (如 1177)" />
+      <button class="filter-btn active" data-filter="ALL">全部</button>
+      <button class="filter-btn" data-filter="RESONANCE">雙強共振</button>
+      <button class="filter-btn" data-filter="REBOUND">底部回補</button>
+      <button class="filter-btn" data-filter="BO20">只看 BO20</button>
+      <button class="filter-btn" data-filter="STRONG">STRONG_BREAKOUT</button>
+    </div>
+
+    <div class="layout">
+      <div class="panel">
+        <div class="panel-header">
+          <span>股票池對比表（點擊欄位排序，點擊列查看診斷）</span>
+          <span class="muted" id="countText">0 隻</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-sort="code">代號</th>
+                <th data-sort="name">名稱</th>
+                <th data-sort="price">收盤</th>
+                <th data-sort="chg1d">1日%</th>
+                <th data-sort="chg5d">5日%</th>
+                <th data-sort="chg20d">20日%</th>
+                <th data-sort="ma20_bias">MA20乖離</th>
+                <th data-sort="vol_ratio">量比</th>
+                <th data-sort="sata">SATA</th>
+                <th data-sort="flow5">Flow5</th>
+                <th data-sort="flow20">Flow20</th>
+                <th>四象限</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span>單股三層交叉核對卡</span>
+          <a href="https://gtong814.github.io/hk-ccass-alert/" target="_blank" style="color:#38bdf8; font-size:0.78rem; text-decoration:none;">開啟 CCASS ↗</a>
+        </div>
+        <div class="detail-body" id="detailPanel">
+          <p class="muted">點擊左側表格任何一隻股份以查看診斷。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const FALLBACK_DATA = {
+      updated_at: "2026-12-22 12:33 HKT (內置示範)",
+      source: "HSBIO 快照",
+      stocks: [
+        { code:"1177.HK", name:"中國生物製藥", bo20:true, weight:6.13, price:6.33, chg1d:2.10, chg5d:4.46, chg20d:22.32, ma20_bias:7.16, vol_ratio:0.87, sata:87.0, flow5:8.90, flow20:-2.10, signal:"WATCH", note:"20日累計升逾兩成後縮量修復；Flow5已轉正，等待Flow20翻正及量比>1.2確認突破。" },
+        { code:"1548.HK", name:"金斯瑞生物科技", bo20:true, weight:4.66, price:39.00, chg1d:12.39, chg5d:27.87, chg20d:28.71, ma20_bias:25.49, vol_ratio:1.73, sata:100.0, flow5:12.30, flow20:4.50, signal:"STRONG_BREAKOUT", note:"雙強共振，但MA20乖離偏高(+25.49%)，留意移動止損。" },
+        { code:"6160.HK", name:"百濟神州", bo20:false, weight:13.24, price:270.20, chg1d:-1.31, chg5d:1.05, chg20d:13.91, ma20_bias:2.89, vol_ratio:0.57, sata:66.8, flow5:58.50, flow20:12.50, signal:"WATCH", note:"縮量雙正（暗中吸納），乖離溫和，等量比放大突破。" },
+        { code:"2269.HK", name:"藥明生物", bo20:true, weight:9.87, price:49.84, chg1d:4.36, chg5d:11.00, chg20d:16.34, ma20_bias:10.07, vol_ratio:1.74, sata:96.9, flow5:14.30, flow20:-18.10, signal:"STRONG_BREAKOUT", note:"短強中弱：爆量突破但Flow20仍為-18.10，需CCASS確認。" },
+        { code:"2228.HK", name:"晶泰控股", bo20:true, weight:1.82, price:5.51, chg1d:14.45, chg5d:13.62, chg20d:16.02, ma20_bias:14.19, vol_ratio:2.18, sata:96.5, flow5:null, flow20:null, signal:"STRONG_BREAKOUT", note:"暫缺Flow5/Flow20數據。" },
+        { code:"1066.HK", name:"威高股份", bo20:true, weight:0.76, price:3.62, chg1d:4.93, chg5d:6.94, chg20d:12.77, ma20_bias:12.21, vol_ratio:2.66, sata:92.3, flow5:null, flow20:null, signal:"STRONG_BREAKOUT", note:"暫缺Flow5/Flow20數據。" }
+      ]
+    };
+
+    let allStocks = [];
+    let currentFilter = "ALL";
+    let sortKey = "sata";
+    let sortAsc = false;
+    let selectedCode = "1177.HK";
+
+    function classifyFlow(f5, f20) {
+      if (f5 === null || f20 === null || f5 === undefined || f20 === undefined) {
+        return { key: "NONE", label: "待補Flow", cls: "b-none" };
+      }
+      if (f5 > 0 && f20 > 0) return { key: "RESONANCE", label: "雙強共振", cls: "b-resonance" };
+      if (f5 > 0 && f20 <= 0) return { key: "REBOUND", label: "底部回補", cls: "b-rebound" };
+      if (f5 <= 0 && f20 > 0) return { key: "DISTRIB", label: "派發預警", cls: "b-distrib" };
+      return { key: "WEAK", label: "雙弱退潮", cls: "b-weak" };
+    }
+
+    function fmtPct(v) {
+      if (v === null || v === undefined) return "--";
+      return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+    }
+    function fmtNum(v) {
+      if (v === null || v === undefined) return "--";
+      return `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+    }
+    function clsDir(v) {
+      if (v === null || v === undefined) return "muted";
+      return v >= 0 ? "up" : "down";
+    }
+
+    function getFiltered() {
+      const q = document.getElementById("searchInput").value.trim().toUpperCase();
+      return allStocks
+        .filter(s => {
+          if (q && !s.code.toUpperCase().includes(q) && !s.name.toUpperCase().includes(q)) return false;
+          const qState = classifyFlow(s.flow5, s.flow20).key;
+          if (currentFilter === "RESONANCE") return qState === "RESONANCE";
+          if (currentFilter === "REBOUND") return qState === "REBOUND";
+          if (currentFilter === "BO20") return s.bo20;
+          if (currentFilter === "STRONG") return s.signal === "STRONG_BREAKOUT";
+          return true;
+        })
+        .sort((a, b) => {
+          const av = a[sortKey] ?? -999999;
+          const bv = b[sortKey] ?? -999999;
+          if (typeof av === "string") return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+          return sortAsc ? av - bv : bv - av;
+        });
+    }
+
+    function renderDetail(s) {
+      if (!s) return;
+      const st = classifyFlow(s.flow5, s.flow20);
+      const ma20Est = (s.price / (1 + s.ma20_bias / 100)).toFixed(2);
+      const maxAbs = Math.max(Math.abs(s.flow5 || 0), Math.abs(s.flow20 || 0), 20);
+      const w5 = Math.min(100, Math.round((Math.abs(s.flow5 || 0) / maxAbs) * 100));
+      const w20 = Math.min(100, Math.round((Math.abs(s.flow20 || 0) / maxAbs) * 100));
+
+      document.getElementById("detailPanel").innerHTML = `
+        <div class="detail-title">
+          <div>
+            <h2>${s.code} ${s.name}</h2>
+            <div class="muted" style="font-size:0.8rem; margin-top:2px;">訊號：${s.signal} ${s.bo20 ? "｜ BO20" : ""}</div>
+          </div>
+          <span class="badge ${st.cls}">${st.label}</span>
+        </div>
+
+        <div class="metric-row">
+          <div class="mini-box"><div class="k">現價</div><div class="v">${s.price.toFixed(2)}</div></div>
+          <div class="mini-box"><div class="k">推算 MA20</div><div class="v" style="color:#fcd34d">${ma20Est}</div></div>
+          <div class="mini-box"><div class="k">量比</div><div class="v ${s.vol_ratio >= 1.2 ? 'up' : 'muted'}">${s.vol_ratio.toFixed(2)}</div></div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label"><span>Flow5（短線脈衝）</span><span class="${clsDir(s.flow5)}">${fmtNum(s.flow5)}</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${w5}%; background:${(s.flow5||0)>=0?'var(--up)':'var(--down)'}"></div></div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-label"><span>Flow20（中線承接）</span><span class="${clsDir(s.flow20)}">${fmtNum(s.flow20)}</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${w20}%; background:${(s.flow20||0)>=0?'var(--up)':'var(--down)'}"></div></div>
+        </div>
+
+        <ul class="checklist">
+          <li><strong>盤面診斷：</strong>${s.note || "暫無備註"}</li>
+          <li><strong>防守參考：</strong>企穩推算 MA20（<strong>${ma20Est}</strong>）之上代表結構維持；若跌穿且 Flow5 轉負應收緊止損。</li>
+          <li><strong>CCASS 核對：</strong>去 <code>hk-ccass-alert</code> 核對北水（A00003+A00004）同外資行（滙豐 C00019 / 花旗 C00010 / 大摩 B01274）係咪同向增持，剔除大手轉倉假象。</li>
+        </ul>
+      `;
+    }
+
+    function render() {
+      const rows = getFiltered();
+      document.getElementById("countText").textContent = `${rows.length} 隻`;
+      const tbody = document.getElementById("tableBody");
+      tbody.innerHTML = rows.map(s => {
+        const st = classifyFlow(s.flow5, s.flow20);
+        return `
+          <tr class="data-row ${s.code === selectedCode ? 'selected' : ''}" data-code="${s.code}">
+            <td><strong>${s.code}</strong></td>
+            <td>${s.name}${s.bo20 ? '<span class="badge b-bo20">BO20</span>' : ''}</td>
+            <td>${s.price.toFixed(2)}</td>
+            <td class="${clsDir(s.chg1d)}">${fmtPct(s.chg1d)}</td>
+            <td class="${clsDir(s.chg5d)}">${fmtPct(s.chg5d)}</td>
+            <td class="${clsDir(s.chg20d)}">${fmtPct(s.chg20d)}</td>
+            <td class="${clsDir(s.ma20_bias)}">${fmtPct(s.ma20_bias)}</td>
+            <td class="${s.vol_ratio >= 1.5 ? 'up' : ''}">${s.vol_ratio.toFixed(2)}</td>
+            <td>${s.sata.toFixed(1)}</td>
+            <td class="${clsDir(s.flow5)}">${fmtNum(s.flow5)}</td>
+            <td class="${clsDir(s.flow20)}">${fmtNum(s.flow20)}</td>
+            <td><span class="badge ${st.cls}">${st.label}</span></td>
+          </tr>`;
+      }).join("");
+
+      document.querySelectorAll("tr.data-row").forEach(tr => {
+        tr.addEventListener("click", () => {
+          selectedCode = tr.dataset.code;
+          render();
+        });
+      });
+
+      const target = allStocks.find(x => x.code === selectedCode) || rows[0];
+      renderDetail(target);
+    }
+
+    function updateKPIs() {
+      document.getElementById("kpiTotal").textContent = allStocks.length;
+      document.getElementById("kpiResonance").textContent = allStocks.filter(s => classifyFlow(s.flow5, s.flow20).key === "RESONANCE").length;
+      document.getElementById("kpiRebound").textContent = allStocks.filter(s => classifyFlow(s.flow5, s.flow20).key === "REBOUND").length;
+      const s1177 = allStocks.find(s => s.code === "1177.HK");
+      if (s1177) {
+        const st = classifyFlow(s1177.flow5, s1177.flow20);
+        document.getElementById("kpi1177").textContent = `${st.label} (${fmtNum(s1177.flow5)} / ${fmtNum(s1177.flow20)})`;
+      }
+    }
+
+    async function init() {
+      try {
+        const res = await fetch("./data/latest.json", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        allStocks = data.stocks || [];
+        document.getElementById("metaText").textContent = `更新時間：${data.updated_at} ｜ 來源：${data.source} ｜ 綠升紅跌`;
+      } catch (e) {
+        allStocks = FALLBACK_DATA.stocks;
+        document.getElementById("metaText").textContent = `更新時間：${FALLBACK_DATA.updated_at} ｜ 綠升紅跌`;
+        document.getElementById("fallbackBanner").style.display = "inline-block";
+      }
+      updateKPIs();
+      render();
+    }
+
+    document.getElementById("searchInput").addEventListener("input", render);
+    document.querySelectorAll(".filter-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.dataset.filter;
+        render();
+      });
+    });
+    document.querySelectorAll("th[data-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (sortKey === key) sortAsc = !sortAsc;
+        else { sortKey = key; sortAsc = false; }
+        render();
+      });
+    });
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      const headers = ["code","name","price","chg1d","chg5d","chg20d","ma20_bias","vol_ratio","sata","flow5","flow20","quadrant"];
+      const csv = [headers.join(","), ...getFiltered().map(s => [
+        s.code, s.name, s.price, s.chg1d, s.chg5d, s.chg20d, s.ma20_bias, s.vol_ratio, s.sata, s.flow5 ?? "", s.flow20 ?? "", classifyFlow(s.flow5, s.flow20).label
+      ].join(","))].join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" }));
+      a.download = "hk-flow-resonance.csv";
+      a.click();
+    });
+
+    init();
+  </script>
+</body>
+</html>
